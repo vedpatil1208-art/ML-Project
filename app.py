@@ -25,7 +25,6 @@ st.markdown("""
 # --- 2. PIPELINE & CACHED TRAINING ---
 @st.cache_resource
 def get_model_and_data():
-    # Generate exactly 300 rows of synthetic HR dataset
     np.random.seed(42)
     n_samples = 300
 
@@ -65,7 +64,6 @@ def get_model_and_data():
         'Historical_Salary_LPA': historical_salary
     })
 
-    # Model on only the 5 fair attributes
     fair_features = ['Experience_Years', 'Skills_Score', 'Education_Level', 'City_Cost_Index', 'Role_Level']
     X = df[fair_features]
     y = df['Historical_Salary_LPA']
@@ -90,7 +88,7 @@ def get_model_and_data():
 
 model, mae, fairness_metrics, df = get_model_and_data()
 
-# --- 3. SESSION STATE FOR PRESETS ---
+# --- 3. SESSION STATE FOR PRESETS & MANUAL OFFERS ---
 if 'exp' not in st.session_state:
     st.session_state.exp = 5.0
 if 'skills' not in st.session_state:
@@ -101,13 +99,16 @@ if 'city' not in st.session_state:
     st.session_state.city = "Tier 2 (Growing Hub)"
 if 'role' not in st.session_state:
     st.session_state.role = "L3 - Specialist"
+if 'tested_offer' not in st.session_state:
+    st.session_state.tested_offer = 35.0
 
-def load_preset(exp, skills, educ, city, role):
+def load_preset(exp, skills, educ, city, role, offer_val):
     st.session_state.exp = exp
     st.session_state.skills = skills
     st.session_state.educ = educ
     st.session_state.city = city
     st.session_state.role = role
+    st.session_state.tested_offer = float(offer_val)
 
 # Header
 st.title("💼 Fair Salary Calculator")
@@ -117,13 +118,13 @@ st.markdown("An objective, bias-free compensation planner based exclusively on j
 col_p1, col_p2, col_p3 = st.columns(3)
 with col_p1:
     st.button("Junior Grad", use_container_width=True, on_click=load_preset,
-              args=(1.0, "Strong (8/10)", "Bachelor's", "Tier 2 (Growing Hub)", "L1 - Junior"))
+              args=(1.0, "Strong (8/10)", "Bachelor's", "Tier 2 (Growing Hub)", "L1 - Junior", 19.0))
 with col_p2:
     st.button("Mid-Level", use_container_width=True, on_click=load_preset,
-              args=(5.0, "Strong (8/10)", "Master's", "Tier 1 (Metro)", "L3 - Specialist"))
+              args=(5.0, "Strong (8/10)", "Master's", "Tier 1 (Metro)", "L3 - Specialist", 35.0))
 with col_p3:
     st.button("Senior Lead", use_container_width=True, on_click=load_preset,
-              args=(12.0, "Expert (10/10)", "PhD", "Tier 1 (Metro)", "L5 - Principal"))
+              args=(12.0, "Expert (10/10)", "PhD", "Tier 1 (Metro)", "L5 - Principal", 48.0))
 
 # --- 4. SIDEBAR ---
 st.sidebar.header("Candidate Details")
@@ -177,14 +178,12 @@ with tab1:
 
     st.markdown("---")
 
-    # Split layout
     col_left, col_right = st.columns(2)
 
     with col_left:
         st.subheader("Attributes Contribution")
+        st.caption(f"Total Predicted Salary = ₹ {pred:.2f} LPA")
 
-        # Contribution Calculation
-        labels = ['Starting Base', 'Experience', 'Skills Match', 'Education', 'Location Index', 'Role Grade']
         vals = [
             model.intercept_,
             exp_input * model.coef_[0],
@@ -194,36 +193,93 @@ with tab1:
             role_map[role_input] * model.coef_[4]
         ]
 
-        fig, ax = plt.subplots(figsize=(8, 4))
+        labels = [
+            "Starting Base Pay",
+            f"Experience ({exp_input:.1f} yrs)",
+            f"Skills ({skills_input.split(' ')[0]})",
+            f"Education ({educ_input})",
+            f"Location ({city_input.split(' ')[0]} {city_input.split(' ')[1]})",
+            f"Job Level ({role_input.split(' ')[0]})"
+        ]
+
+        # Percentage Calculation
+        pcts = [(v / pred) * 100 for v in vals]
+
+        fig, ax = plt.subplots(figsize=(8, 4.5))
         fig.patch.set_alpha(0.0)
         ax.patch.set_alpha(0.0)
 
-        bars = ax.barh(labels, vals, color='#0d9488', height=0.55, edgecolor='#ffffff', linewidth=0.3)
-        for b in bars:
+        # Distinct colors for each bar
+        bar_colors = ['#475569', '#3b82f6', '#06b6d4', '#10b981', '#f59e0b', '#8b5cf6']
+        bars = ax.barh(labels, vals, color=bar_colors, height=0.55, edgecolor='#ffffff', linewidth=0.3)
+
+        for b, pct in zip(bars, pcts):
             w = b.get_width()
-            ax.text(w + 0.3 if w >= 0 else w - 1.5, b.get_y() + b.get_height()/2,
-                    f"+₹{w:.1f} LPA" if w >= 0 else f"-₹{abs(w):.1f} LPA",
-                    va='center', ha='left', color='#94a3b8', fontsize=9)
+            ax.text(w + 0.3 if w >= 0 else w - 2.5, b.get_y() + b.get_height()/2,
+                    f"+₹{w:.2f} LPA  ({pct:.0f}%)" if w >= 0 else f"-₹{abs(w):.2f} LPA  ({pct:.0f}%)",
+                    va='center', ha='left', color='#e2e8f0', fontsize=9, fontweight='semibold')
 
         ax.spines['top'].set_visible(False)
         ax.spines['right'].set_visible(False)
         ax.spines['left'].set_color('#94a3b8')
         ax.spines['bottom'].set_color('#94a3b8')
-        ax.tick_params(colors='#94a3b8')
+        ax.tick_params(colors='#94a3b8', labelsize=9)
         ax.xaxis.grid(True, linestyle=':', alpha=0.3, color='#94a3b8')
         plt.tight_layout()
         st.pyplot(fig)
 
     with col_right:
-        st.subheader("Market Offer Comparison")
-        offer = st.number_input("Compare a Market Offer (₹ LPA)", min_value=1.0, max_value=60.0, value=float(round(pred, 1)), step=0.5)
+        st.subheader("Test a Candidate / Market Offer")
+        st.caption("Enter a candidate's expected compensation or a competing offer to audit alignment against range boundaries.")
 
+        # Store offer in state
+        offer = st.number_input("Compare a Market Offer (₹ LPA)", min_value=1.0, max_value=60.0, step=0.5, key="tested_offer")
+
+        diff_val = offer - pred
+        diff_pct = (diff_val / pred) * 100
+
+        st.metric(
+            label="Tested Offer vs. Recommended Target",
+            value=f"₹ {offer:.2f} LPA",
+            delta=f"₹ {diff_val:+.2f} LPA ({diff_pct:+.1f}%)",
+            delta_color="normal" if abs(diff_pct) < 15 else "inverse"
+        )
+
+        # Verdict definition
         if offer < low_end:
-            st.error("❌ Verdict: Too Low (Offer stands below recommended range guidelines)")
+            st.markdown("<span style='color:#ef4444; font-weight:bold; font-size:18px;'>Too Low</span> &nbsp;&bull;&nbsp; Offer stands below recommended range guidelines.", unsafe_allow_html=True)
         elif offer > high_end:
-            st.info("⭐ Verdict: Above Range (Offer exceeds standardized pay limits)")
+            st.markdown("<span style='color:#f59e0b; font-weight:bold; font-size:18px;'>Above Fair Band</span> &nbsp;&bull;&nbsp; Offer exceeds standard fair benchmarking limits.", unsafe_allow_html=True)
         else:
-            st.success("✅ Verdict: Fair (Offer falls comfortably within standard boundaries)")
+            st.markdown("<span style='color:#10b981; font-weight:bold; font-size:18px;'>Within Fair Band</span> &nbsp;&bull;&nbsp; Offer lies securely inside objective standard boundaries.", unsafe_allow_html=True)
+
+        # Extract Historical average for selected Job Level
+        selected_level_code = role_map[role_input]
+        level_avg_salary = df[df['Role_Level'] == selected_level_code]['Historical_Salary_LPA'].mean()
+
+        # Range Plotting comparing 4 points
+        fig2, ax2 = plt.subplots(figsize=(8, 2.5))
+        fig2.patch.set_alpha(0.0)
+        ax2.patch.set_alpha(0.0)
+
+        # Recommended Fair Band shaded span
+        ax2.axvspan(low_end, high_end, color='#0f766e', alpha=0.3, label='Recommended Range')
+
+        # Plotting the 4 comparative points
+        ax2.scatter([pred], [0], color='#0d9488', s=120, zorder=5, label='Target Recommended')
+        ax2.scatter([level_avg_salary], [0], color='#3b82f6', s=120, zorder=4, label=f'Historical Avg for {role_input.split(" ")[0]}')
+        ax2.scatter([offer], [0], color='#ef4444', s=160, marker='X', zorder=6, label='Tested Offer')
+
+        ax2.get_yaxis().set_visible(False)
+        ax2.spines['top'].set_visible(False)
+        ax2.spines['right'].set_visible(False)
+        ax2.spines['left'].set_visible(False)
+        ax2.spines['bottom'].set_color('#94a3b8')
+        ax2.tick_params(colors='#94a3b8', labelsize=9)
+        ax2.legend(facecolor='#1e293b', edgecolor='#475569', labelcolor='#e2e8f0', loc='lower center', bbox_to_anchor=(0.5, -0.65), ncol=2, fontsize=8)
+        plt.title("Standard Benchmarks Comparison Map", color='#e2e8f0', fontsize=10, pad=10)
+        plt.tight_layout()
+        st.pyplot(fig2)
 
 with tab2:
     st.subheader("Algorithmic Fairness Audit")
